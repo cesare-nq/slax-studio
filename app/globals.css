@@ -764,6 +764,26 @@ input[type="range"]::-moz-range-track {
   background: rgba(10, 11, 12, 0.35);
 }
 
+.empty-studio-copy {
+  max-width: 410px;
+  text-align: center;
+}
+
+.empty-studio-copy h2 {
+  margin: 0;
+  color: #e6e6e2;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.empty-studio-copy p {
+  margin: 8px 0 18px;
+  color: #727478;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
 .empty-open-button {
   min-width: 116px;
 }

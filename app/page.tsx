@@ -1299,14 +1299,18 @@ function Studio() {
                 if (file) void handleAudioFile(file);
               }}
             >
-              <button
-                className="button button-metal empty-open-button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={loadingAudio}
-              >
-                {loadingAudio ? <LoaderCircle className="spin" size={15} /> : <FileAudio size={15} />}
-                {loadingAudio ? 'Opening…' : 'Open audio'}
-              </button>
+              <div className="empty-studio-copy">
+                <h2>Make the track yours.</h2>
+                <p>Create slowed + reverb edits, boost bass, raise volume, and export a clean WAV.</p>
+                <button
+                  className="button button-metal empty-open-button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={loadingAudio}
+                >
+                  {loadingAudio ? <LoaderCircle className="spin" size={15} /> : <FileAudio size={15} />}
+                  {loadingAudio ? 'Opening…' : 'Open audio'}
+                </button>
+              </div>
             </div>
           )}
         </section>

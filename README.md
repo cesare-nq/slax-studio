@@ -4,7 +4,7 @@
 ![Next.js](https://img.shields.io/badge/NEXT.JS-16-e8e8e5?style=flat-square&labelColor=0a0a0c)
 ![Cloudflare Workers](https://img.shields.io/badge/CLOUDFLARE-WORKERS-e8e8e5?style=flat-square&labelColor=0a0a0c)
 
-SLAX STUDIO is a browser-local audio workspace with waveform editing, live EQ and ambience controls, pitch shifting, frequency analysis, persistent local history, WAV export, and optional expiring share links.
+SLAX STUDIO lets you slow tracks down, add reverb, boost bass and volume, shift pitch, edit waveforms, and export WAV files directly in your browser. Audio stays local unless you choose to create an expiring share link.
 
 ## Demo
 
