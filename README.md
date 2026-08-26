@@ -1,6 +1,14 @@
 # SLAX STUDIO
 
+[![Live Studio](https://img.shields.io/badge/LIVE-OPEN_STUDIO-e8e8e5?style=flat-square&labelColor=0a0a0c)](https://slax-studio.cesare-nq.workers.dev)
+![Next.js](https://img.shields.io/badge/NEXT.JS-16-e8e8e5?style=flat-square&labelColor=0a0a0c)
+![Cloudflare Workers](https://img.shields.io/badge/CLOUDFLARE-WORKERS-e8e8e5?style=flat-square&labelColor=0a0a0c)
+
 SLAX STUDIO is a browser-local audio workspace with waveform editing, live EQ and ambience controls, pitch shifting, frequency analysis, persistent local history, WAV export, and optional expiring share links.
+
+## Demo
+
+https://github.com/user-attachments/assets/8c114dc6-9172-4df8-98f5-c3e617fdf3b1
 
 ## Run locally
 
