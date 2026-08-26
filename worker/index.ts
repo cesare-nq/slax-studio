@@ -12,6 +12,8 @@ type ShareMetadata = {
 };
 
 const SHARE_PREFIX = 'shares/';
+const CANONICAL_HOST = 'slax.studio';
+const LEGACY_HOST = 'slax-studio.cesare-nq.workers.dev';
 const SHARE_LIFETIME = 7 * 24 * 60 * 60 * 1000;
 const MAX_AUDIO_BYTES = 95 * 1024 * 1024;
 const SHARE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -184,6 +186,12 @@ async function deleteExpiredShares(env: Environment) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.hostname === LEGACY_HOST) {
+      url.protocol = 'https:';
+      url.hostname = CANONICAL_HOST;
+      url.port = '';
+      return Response.redirect(url.toString(), 308);
+    }
     const id = getShareId(url.pathname);
     if (id && url.pathname.endsWith('/audio') && (request.method === 'GET' || request.method === 'HEAD')) {
       return streamShare(request, env, id);
