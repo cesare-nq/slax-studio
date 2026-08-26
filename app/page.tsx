@@ -1116,6 +1116,7 @@ export default function Home() {
             <div className="panel-heading">
               <div>
                 <h2>Stem separation</h2>
+                <span className="coming-soon">COMING SOON</span>
               </div>
               <WandSparkles size={17} />
             </div>
