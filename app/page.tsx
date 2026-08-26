@@ -81,9 +81,21 @@ function formatTime(seconds: number, precise = false) {
     .padStart(width, '0')}`;
 }
 
-function formatDecibels(volume: number) {
-  if (volume <= 0.001) return '-∞ dB';
-  return `${(20 * Math.log10(volume)).toFixed(1)} dB`;
+function formatDecibels(decibels: number) {
+  if (decibels <= -60) return '-∞ dB';
+  return `${decibels > 0 ? '+' : ''}${decibels.toFixed(0)} dB`;
+}
+
+function decibelsToGain(decibels: number) {
+  return 10 ** (decibels / 20);
+}
+
+function getReverbMix(amount: number) {
+  const ratio = amount / 100;
+  return {
+    dry: 1 - ratio * 0.32,
+    wet: ratio * 0.72,
+  };
 }
 
 function createImpulse(context: BaseAudioContext, duration: number, decay: number) {
@@ -155,8 +167,17 @@ function encodeWaveFile(buffer: AudioBuffer) {
   return output;
 }
 
-function Spectrum({ analyserRef, active }: { analyserRef: RefObject<AnalyserNode | null>; active: boolean }) {
+function Spectrum({
+  analyserRef,
+  active,
+  reverb,
+}: {
+  analyserRef: RefObject<AnalyserNode | null>;
+  active: boolean;
+  reverb: number;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const levelsRef = useRef<number[]>([]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -165,6 +186,7 @@ function Spectrum({ analyserRef, active }: { analyserRef: RefObject<AnalyserNode
     if (!context) return;
     let animationFrame = 0;
     let frequencyData: Uint8Array<ArrayBuffer> | null = null;
+    let levels = levelsRef.current;
 
     const draw = () => {
       const ratio = window.devicePixelRatio || 1;
@@ -182,6 +204,10 @@ function Spectrum({ analyserRef, active }: { analyserRef: RefObject<AnalyserNode
       }
       if (analyser && frequencyData) analyser.getByteFrequencyData(frequencyData);
       const barCount = Math.max(24, Math.floor(width / 14));
+      if (levels.length !== barCount) {
+        levels = Array.from({ length: barCount }, () => 0);
+        levelsRef.current = levels;
+      }
       const gap = 4;
       const barWidth = Math.max(2, (width - gap * (barCount - 1)) / barCount);
       const gradient = context.createLinearGradient(0, 0, 0, height);
@@ -195,13 +221,16 @@ function Spectrum({ analyserRef, active }: { analyserRef: RefObject<AnalyserNode
           ? Math.min(frequencyData.length - 1, Math.floor(normalizedIndex ** 1.7 * frequencyData.length * 0.72))
           : 0;
         const liveValue = frequencyData ? frequencyData[frequencyIndex] / 255 : 0;
-        const idleValue =
-          (0.2 + Math.abs(Math.sin(index * 0.41 + 0.8)) * 0.24) *
-          (0.45 + Math.sin(normalizedIndex * Math.PI) * 0.5);
-        const energy = active && analyser ? Math.max(0.035, liveValue) : idleValue;
-        const barHeight = Math.max(3, energy * (height - 18));
+        const target = active && analyser ? liveValue : 0;
+        const decay = 0.84 + (reverb / 100) * 0.12;
+        levels[index] = active
+          ? levels[index] + (target - levels[index]) * 0.48
+          : levels[index] * decay;
+        const energy = levels[index];
+        if (energy < 0.002) continue;
+        const barHeight = Math.max(1, energy * (height - 18));
         const x = index * (barWidth + gap);
-        context.globalAlpha = active ? 0.95 : 0.42;
+        context.globalAlpha = active ? 0.95 : 0.82;
         context.fillRect(x, height - barHeight, barWidth, barHeight);
       }
       context.globalAlpha = 1;
@@ -210,7 +239,7 @@ function Spectrum({ analyserRef, active }: { analyserRef: RefObject<AnalyserNode
 
     draw();
     return () => window.cancelAnimationFrame(animationFrame);
-  }, [active, analyserRef]);
+  }, [active, analyserRef, reverb]);
 
   return <canvas ref={canvasRef} className="spectrum-canvas" aria-label="Live frequency spectrum" />;
 }
@@ -434,6 +463,7 @@ export default function Home() {
   const bassFilterRef = useRef<BiquadFilterNode | null>(null);
   const dryGainRef = useRef<GainNode | null>(null);
   const wetGainRef = useRef<GainNode | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
   const graphReadyRef = useRef(false);
   const animationFrameRef = useRef(0);
 
@@ -441,13 +471,13 @@ export default function Home() {
   const [hasAudio, setHasAudio] = useState(false);
   const [loadingAudio, setLoadingAudio] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [looping, setLooping] = useState(false);
+  const [looping, setLooping] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [waveformPeaks, setWaveformPeaks] = useState<number[]>([]);
-  const [volume, setVolume] = useState(0.82);
+  const [volumeDb, setVolumeDb] = useState(0);
   const [bass, setBass] = useState(2);
-  const [reverb, setReverb] = useState(18);
+  const [reverb, setReverb] = useState(45);
   const [pitch, setPitch] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [editor, setEditor] = useState<EditorState>(INITIAL_EDITOR);
@@ -458,7 +488,8 @@ export default function Home() {
 
   const audioReady = hasAudio && duration > 0 && waveformPeaks.length > 0;
   const selectionLength = editor.selectionEnd - editor.selectionStart;
-  const volumeDb = formatDecibels(volume);
+  const formattedVolume = formatDecibels(volumeDb);
+  const volumeLevel = (volumeDb + 60) / 80;
 
   const checkpoint = useCallback(() => {
     setUndoStack((stack) => [...stack, editor].slice(-24));
@@ -483,40 +514,47 @@ export default function Home() {
     const convolver = context.createConvolver();
     const dryGain = context.createGain();
     const wetGain = context.createGain();
+    const masterGain = context.createGain();
+    const reverbMix = getReverbMix(reverb);
     bassFilter.type = 'lowshelf';
     bassFilter.frequency.value = 180;
     bassFilter.gain.value = bass;
     analyser.fftSize = 512;
     analyser.smoothingTimeConstant = 0.82;
     convolver.buffer = createImpulse(context, 1.8, 2.6);
-    dryGain.gain.value = 1 - (reverb / 100) * 0.32;
-    wetGain.gain.value = (reverb / 100) * 0.62;
+    dryGain.gain.value = reverbMix.dry;
+    wetGain.gain.value = reverbMix.wet;
+    masterGain.gain.value = decibelsToGain(volumeDb);
     source.connect(bassFilter);
     bassFilter.connect(analyser);
     analyser.connect(dryGain);
     analyser.connect(convolver);
     convolver.connect(wetGain);
-    dryGain.connect(context.destination);
-    wetGain.connect(context.destination);
+    dryGain.connect(masterGain);
+    wetGain.connect(masterGain);
+    masterGain.connect(context.destination);
     audioContextRef.current = context;
     analyserRef.current = analyser;
     bassFilterRef.current = bassFilter;
     dryGainRef.current = dryGain;
     wetGainRef.current = wetGain;
+    masterGainRef.current = masterGain;
     graphReadyRef.current = true;
     return context;
-  }, [bass, reverb]);
+  }, [bass, reverb, volumeDb]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    audio.volume = volume;
+    const reverbMix = getReverbMix(reverb);
+    audio.volume = 1;
     audio.playbackRate = 2 ** (pitch / 12);
     audio.preservesPitch = false;
     if (bassFilterRef.current) bassFilterRef.current.gain.value = bass;
-    if (dryGainRef.current) dryGainRef.current.gain.value = 1 - (reverb / 100) * 0.32;
-    if (wetGainRef.current) wetGainRef.current.gain.value = (reverb / 100) * 0.62;
-  }, [bass, pitch, reverb, volume]);
+    if (dryGainRef.current) dryGainRef.current.gain.value = reverbMix.dry;
+    if (wetGainRef.current) wetGainRef.current.gain.value = reverbMix.wet;
+    if (masterGainRef.current) masterGainRef.current.gain.value = decibelsToGain(volumeDb);
+  }, [bass, pitch, reverb, volumeDb]);
 
   useEffect(() => {
     if (!playing) {
@@ -526,6 +564,11 @@ export default function Home() {
     const tick = () => {
       const audio = audioRef.current;
       if (!audio) return;
+      if (!audioReady) {
+        setCurrentTime(audio.currentTime);
+        animationFrameRef.current = window.requestAnimationFrame(tick);
+        return;
+      }
       if (audio.currentTime >= editor.editEnd - 0.015) {
         if (looping) {
           audio.currentTime = editor.editStart;
@@ -540,7 +583,7 @@ export default function Home() {
     };
     animationFrameRef.current = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(animationFrameRef.current);
-  }, [editor.editEnd, editor.editStart, looping, playing]);
+  }, [audioReady, editor.editEnd, editor.editStart, looping, playing]);
 
   useEffect(() => {
     return () => {
@@ -574,6 +617,19 @@ export default function Home() {
     }
     setTrackName(file.name.replace(/\.[^.]+$/, '').toUpperCase());
     setHasAudio(true);
+    const context = setupAudioGraph();
+    if (context?.state === 'suspended') await context.resume().catch(() => undefined);
+    let autoplayStarted = false;
+    if (audio) {
+      try {
+        await audio.play();
+        autoplayStarted = true;
+        setPlaying(true);
+        setStatus('PLAYING');
+      } catch {
+        setPlaying(false);
+      }
+    }
     let decodeContext: AudioContext | null = null;
     try {
       decodeContext = new AudioContext();
@@ -594,14 +650,14 @@ export default function Home() {
       setCurrentTime(0);
       setUndoStack([]);
       setRedoStack([]);
-      setStatus('READY');
+      setStatus(autoplayStarted ? 'PLAYING' : 'READY');
     } catch {
       setStatus('WAVEFORM UNAVAILABLE');
     } finally {
       await decodeContext?.close();
       setLoadingAudio(false);
     }
-  }, []);
+  }, [setupAudioGraph]);
 
   const togglePlay = useCallback(async () => {
     const audio = audioRef.current;
@@ -728,15 +784,16 @@ export default function Home() {
       const dryGain = context.createGain();
       const wetGain = context.createGain();
       const master = context.createGain();
+      const reverbMix = getReverbMix(reverb);
       source.buffer = sourceBuffer;
       source.playbackRate.value = rate;
       bassFilter.type = 'lowshelf';
       bassFilter.frequency.value = 180;
       bassFilter.gain.value = bass;
       convolver.buffer = createImpulse(context, 1.8, 2.6);
-      dryGain.gain.value = 1 - (reverb / 100) * 0.32;
-      wetGain.gain.value = (reverb / 100) * 0.62;
-      master.gain.value = volume;
+      dryGain.gain.value = reverbMix.dry;
+      wetGain.gain.value = reverbMix.wet;
+      master.gain.value = decibelsToGain(volumeDb);
       source.connect(bassFilter);
       bassFilter.connect(dryGain);
       bassFilter.connect(convolver);
@@ -759,7 +816,7 @@ export default function Home() {
     } finally {
       setExporting(false);
     }
-  }, [bass, editor.editEnd, editor.editStart, pitch, reverb, trackName, volume]);
+  }, [bass, editor.editEnd, editor.editStart, pitch, reverb, trackName, volumeDb]);
 
   const shareSession = useCallback(async () => {
     const shareData = {
@@ -781,12 +838,13 @@ export default function Home() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.matches('input, textarea, select, button')) return;
       if (event.code === 'Space') {
         event.preventDefault();
-        void togglePlay();
+        if (!event.repeat) void togglePlay();
+        return;
       }
+      const target = event.target as HTMLElement | null;
+      if (target?.matches('input, textarea, select, button')) return;
       if (event.key.toLowerCase() === 's') splitAtPlayhead();
       if (event.key.toLowerCase() === 'c') cropSelection();
       if (event.key.toLowerCase() === 'l') setLooping((value) => !value);
@@ -801,7 +859,7 @@ export default function Home() {
   }, [cropSelection, redo, splitAtPlayhead, togglePlay, undo]);
 
   const presets = [
-    { label: 'Master', value: volumeDb, icon: Volume2 },
+    { label: 'Master', value: formattedVolume, icon: Volume2 },
     { label: 'Bass', value: `${bass > 0 ? '+' : ''}${bass} dB`, icon: Waves },
     { label: 'Space', value: `${reverb}%`, icon: Activity },
     { label: 'Pitch', value: `${pitch > 0 ? '+' : ''}${pitch} st`, icon: Music },
@@ -809,7 +867,14 @@ export default function Home() {
 
   return (
     <main className="app-shell">
-      <audio ref={audioRef} onEnded={() => setPlaying(false)} />
+      <audio
+        ref={audioRef}
+        loop={looping}
+        onEnded={() => {
+          setPlaying(false);
+          setStatus('READY');
+        }}
+      />
       <input
         ref={fileInputRef}
         className="visually-hidden"
@@ -883,29 +948,29 @@ export default function Home() {
               <div className="master-card">
             <div className="master-copy">
               <span className="eyebrow">MASTER VOLUME</span>
-              <strong>{volumeDb}</strong>
-              <small>{Math.round(volume * 100)}%</small>
+              <strong>{formattedVolume}</strong>
+              <small>{volumeDb === 0 ? 'UNITY' : volumeDb > 0 ? 'BOOST' : 'CUT'}</small>
             </div>
             <div className="vertical-fader-wrap">
               <div className="meter-scale" aria-hidden="true">
+                <span>+20</span>
                 <span>0</span>
-                <span>-12</span>
                 <span>-24</span>
-                <span>-48</span>
+                <span>-60</span>
               </div>
               <input
                 className="vertical-fader"
                 type="range"
-                min="0"
-                max="1"
-                step="0.01"
-                value={volume}
-                onChange={(event) => setVolume(Number(event.target.value))}
+                min="-60"
+                max="20"
+                step="1"
+                value={volumeDb}
+                onChange={(event) => setVolumeDb(Number(event.target.value))}
                 aria-label="Master volume"
               />
               <div className="level-meter" aria-hidden="true">
                 {Array.from({ length: 15 }, (_, index) => (
-                  <span key={index} className={index / 15 < volume * (playing ? 0.92 : 0.58) ? 'active' : ''} />
+                  <span key={index} className={index / 15 < volumeLevel * (playing ? 0.92 : 0.58) ? 'active' : ''} />
                 ))}
               </div>
             </div>
@@ -1015,10 +1080,10 @@ export default function Home() {
 
             <div className="spectrum-panel panel-surface">
               <div className="mini-heading">
-                <span><AudioWaveform size={15} /> FREQUENCY ANALYZER</span>
+                <span><AudioWaveform size={15} /> FREQUENCY</span>
                 <small>{playing ? 'LIVE' : 'IDLE'}</small>
               </div>
-              <Spectrum analyserRef={analyserRef} active={playing} />
+              <Spectrum analyserRef={analyserRef} active={playing} reverb={reverb} />
               <div className="frequency-scale" aria-hidden="true">
                 <span>30</span><span>100</span><span>500</span><span>1K</span><span>5K</span><span>12K</span><span>20K</span>
               </div>
