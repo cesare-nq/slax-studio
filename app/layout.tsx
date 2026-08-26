@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 
-const siteUrl = 'https://slax-studio.cesare-nq.workers.dev';
+const siteUrl = 'https://slax.studio';
 const description = 'Make the track sound the way you want—slow it down, add reverb, boost the bass, raise the volume, and export locally from your browser.';
 
 export const metadata: Metadata = {

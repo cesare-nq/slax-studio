@@ -1,6 +1,6 @@
 # SLAX STUDIO
 
-[![Live Studio](https://img.shields.io/badge/LIVE-OPEN_STUDIO-e8e8e5?style=flat-square&labelColor=0a0a0c)](https://slax-studio.cesare-nq.workers.dev)
+[![Live Studio](https://img.shields.io/badge/LIVE-OPEN_STUDIO-e8e8e5?style=flat-square&labelColor=0a0a0c)](https://slax.studio)
 ![Next.js](https://img.shields.io/badge/NEXT.JS-16-e8e8e5?style=flat-square&labelColor=0a0a0c)
 ![Cloudflare Workers](https://img.shields.io/badge/CLOUDFLARE-WORKERS-e8e8e5?style=flat-square&labelColor=0a0a0c)
 
