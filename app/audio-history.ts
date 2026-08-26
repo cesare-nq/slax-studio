@@ -106,6 +106,15 @@ export async function getStoredAudio(id: string) {
   return stored?.blob ?? null;
 }
 
+export async function deleteStoredTrack(id: string) {
+  const database = await openDatabase();
+  const transaction = database.transaction([TRACK_STORE, FILE_STORE], 'readwrite');
+  const deleted = transactionDone(transaction);
+  transaction.objectStore(TRACK_STORE).delete(id);
+  transaction.objectStore(FILE_STORE).delete(id);
+  await deleted;
+}
+
 export async function saveStoredTrack(track: StoredTrack, blob: Blob) {
   const database = await openDatabase();
   const transaction = database.transaction([TRACK_STORE, FILE_STORE], 'readwrite');

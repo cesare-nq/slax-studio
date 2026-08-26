@@ -23,6 +23,7 @@ import {
   SkipForward,
   SlidersHorizontal,
   Square,
+  Trash2,
   Undo2,
   Upload,
   Volume2,
@@ -41,6 +42,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import {
+  deleteStoredTrack,
   getLocalUserId,
   getStoredAudio,
   HISTORY_LIMIT,
@@ -487,7 +489,7 @@ function Studio() {
   const animationFrameRef = useRef(0);
   const userIdRef = useRef('');
 
-  const [trackName, setTrackName] = useState('Untitled');
+  const [trackName, setTrackName] = useState('');
   const [hasAudio, setHasAudio] = useState(false);
   const [loadingAudio, setLoadingAudio] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -510,6 +512,7 @@ function Studio() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyTracks, setHistoryTracks] = useState<StoredTrack[]>([]);
   const [historyLoadingId, setHistoryLoadingId] = useState('');
+  const [historyDeletingId, setHistoryDeletingId] = useState('');
   const [currentTrackId, setCurrentTrackId] = useState('');
 
   const audioReady = hasAudio && duration > 0 && waveformPeaks.length > 0;
@@ -756,6 +759,17 @@ function Studio() {
       setHistoryLoadingId('');
     }
   }, [handleAudioFile]);
+
+  const deleteHistoryTrack = useCallback(async (id: string) => {
+    setHistoryDeletingId(id);
+    try {
+      await deleteStoredTrack(id);
+      setHistoryTracks((tracks) => tracks.filter((track) => track.id !== id));
+      if (id === currentTrackId) setCurrentTrackId('');
+    } finally {
+      setHistoryDeletingId('');
+    }
+  }, [currentTrackId]);
 
   useEffect(() => {
     if (!currentTrackId || !audioReady) return;
@@ -1034,7 +1048,7 @@ function Studio() {
         </div>
 
         <div className="project-identity">
-          <span className="project-name">{trackName}</span>
+          {hasAudio && <span className="project-name">{trackName}</span>}
         </div>
 
         <div className="top-actions">
@@ -1185,18 +1199,30 @@ function Studio() {
             {historyOpen && (
               <div className="history-list">
                 {historyTracks.length ? historyTracks.map((track) => (
-                  <button
-                    className={track.id === currentTrackId ? 'is-current' : ''}
+                  <div
+                    className={`history-item ${track.id === currentTrackId ? 'is-current' : ''}`}
                     key={track.id}
-                    onClick={() => void openHistoryTrack(track)}
-                    disabled={Boolean(historyLoadingId)}
                   >
-                    <span>
-                      {historyLoadingId === track.id ? <LoaderCircle className="spin" size={13} /> : <FileAudio size={13} />}
-                    </span>
-                    <strong>{track.name}</strong>
-                    <small>{formatTime(track.duration)}</small>
-                  </button>
+                    <button
+                      className="history-open"
+                      onClick={() => void openHistoryTrack(track)}
+                      disabled={Boolean(historyLoadingId || historyDeletingId)}
+                    >
+                      <span>
+                        {historyLoadingId === track.id ? <LoaderCircle className="spin" size={13} /> : <FileAudio size={13} />}
+                      </span>
+                      <strong>{track.name}</strong>
+                      <small className="history-duration">{formatTime(track.duration)}</small>
+                    </button>
+                    <button
+                      className="history-delete"
+                      onClick={() => void deleteHistoryTrack(track.id)}
+                      disabled={Boolean(historyLoadingId || historyDeletingId)}
+                      aria-label={`Delete ${track.name} from history`}
+                    >
+                      {historyDeletingId === track.id ? <LoaderCircle className="spin" size={13} /> : <Trash2 size={13} />}
+                    </button>
+                  </div>
                 )) : <p>No saved audio</p>}
               </div>
             )}

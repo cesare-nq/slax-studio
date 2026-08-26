@@ -578,36 +578,46 @@ input[type="range"]::-moz-range-track {
   background: rgba(7, 8, 9, 0.92);
 }
 
-.history-list > button {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 7px;
+.history-item {
+  position: relative;
   min-height: 38px;
-  padding: 5px 8px;
-  border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.055);
   color: #7d7f83;
   background: transparent;
-  text-align: left;
+  transition: color 150ms ease, background 150ms ease;
 }
 
-.history-list > button:last-of-type {
+.history-item:last-of-type {
   border-bottom: 0;
 }
 
-.history-list > button:hover,
-.history-list > button.is-current {
+.history-item:hover,
+.history-item:focus-within,
+.history-item.is-current {
   color: #e8e8e5;
   background: rgba(255, 255, 255, 0.055);
 }
 
-.history-list > button > span {
+.history-open {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+
+.history-open > span {
   display: grid;
   place-items: center;
 }
 
-.history-list strong {
+.history-open strong {
   overflow: hidden;
   font-size: 8px;
   font-weight: 620;
@@ -615,9 +625,48 @@ input[type="range"]::-moz-range-track {
   white-space: nowrap;
 }
 
-.history-list small {
+.history-duration {
+  justify-self: end;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 7px;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.history-delete {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: #b6b7b4;
+  background: rgba(16, 17, 19, 0.9);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(5px) scale(0.9);
+  transition: opacity 160ms ease, transform 160ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.history-delete:hover {
+  border-color: var(--line-strong);
+  color: #f2f2ef;
+}
+
+.history-item:hover .history-duration,
+.history-item:focus-within .history-duration {
+  opacity: 0;
+  transform: translateX(-5px);
+}
+
+.history-item:hover .history-delete,
+.history-item:focus-within .history-delete {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0) scale(1);
 }
 
 .history-list p {
