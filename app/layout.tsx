@@ -3,7 +3,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'SLAX STUDIO',
-  description: 'A private, browser-local audio editing and processing studio.',
+  description: 'A browser-local audio studio with optional expiring share links.',
 };
 
 export default function RootLayout({

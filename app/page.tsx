@@ -7,6 +7,9 @@ import {
   Crop,
   Download,
   FileAudio,
+  Github,
+  History as HistoryIcon,
+  Link2,
   LoaderCircle,
   MicOff,
   Music,
@@ -32,10 +35,22 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
+import {
+  getLocalUserId,
+  getStoredAudio,
+  HISTORY_LIMIT,
+  listStoredTracks,
+  saveStoredTrack,
+  updateStoredTrackSettings,
+  type StoredTrack,
+  type StoredTrackSettings,
+} from './audio-history';
+import { SharedTrack } from './shared-track';
 
 type EditorState = {
   selectionStart: number;
@@ -55,6 +70,10 @@ type WaveformTimelineProps = {
   onZoomChange: (zoom: number) => void;
   onSelectionChange: (start: number, end: number) => void;
   onSelectionStart: () => void;
+};
+
+type LoadAudioOptions = {
+  storedTrack?: StoredTrack;
 };
 
 const INITIAL_EDITOR: EditorState = {
@@ -453,7 +472,7 @@ function WaveformTimeline({
   );
 }
 
-export default function Home() {
+function Studio() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -466,6 +485,7 @@ export default function Home() {
   const masterGainRef = useRef<GainNode | null>(null);
   const graphReadyRef = useRef(false);
   const animationFrameRef = useRef(0);
+  const userIdRef = useRef('');
 
   const [trackName, setTrackName] = useState('Untitled');
   const [hasAudio, setHasAudio] = useState(false);
@@ -483,13 +503,25 @@ export default function Home() {
   const [editor, setEditor] = useState<EditorState>(INITIAL_EDITOR);
   const [undoStack, setUndoStack] = useState<EditorState[]>([]);
   const [redoStack, setRedoStack] = useState<EditorState[]>([]);
-  const [status, setStatus] = useState('READY');
   const [exporting, setExporting] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareLink, setShareLink] = useState('');
+  const [shareError, setShareError] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTracks, setHistoryTracks] = useState<StoredTrack[]>([]);
+  const [historyLoadingId, setHistoryLoadingId] = useState('');
+  const [currentTrackId, setCurrentTrackId] = useState('');
 
   const audioReady = hasAudio && duration > 0 && waveformPeaks.length > 0;
   const selectionLength = editor.selectionEnd - editor.selectionStart;
   const formattedVolume = formatDecibels(volumeDb);
   const volumeLevel = (volumeDb + 60) / 80;
+
+  useEffect(() => {
+    const userId = getLocalUserId();
+    userIdRef.current = userId;
+    void listStoredTracks(userId).then(setHistoryTracks).catch(() => undefined);
+  }, []);
 
   const checkpoint = useCallback(() => {
     setUndoStack((stack) => [...stack, editor].slice(-24));
@@ -592,19 +624,32 @@ export default function Home() {
     };
   }, []);
 
-  const handleAudioFile = useCallback(async (file: File) => {
+  const handleAudioFile = useCallback(async (file: File, options: LoadAudioOptions = {}) => {
     if (!file.type.startsWith('audio/') && !/\.(wav|mp3|m4a|aac|flac|ogg)$/i.test(file.name)) {
-      setStatus('UNSUPPORTED');
       return;
     }
+    const stored = options.storedTrack;
+    const nextName = stored?.name ?? file.name.replace(/\.[^.]+$/, '').toUpperCase();
+    const nextVolume = stored?.settings.volumeDb ?? volumeDb;
+    const nextBass = stored?.settings.bass ?? bass;
+    const nextReverb = stored?.settings.reverb ?? reverb;
+    const nextPitch = stored?.settings.pitch ?? pitch;
+    const nextLooping = stored?.settings.looping ?? looping;
+    const nextZoom = stored?.settings.zoom ?? 1;
     setLoadingAudio(true);
-    setStatus('OPENING');
+    setShareLink('');
+    setShareError('');
     setPlaying(false);
     setDuration(0);
     setWaveformPeaks([]);
     setEditor(INITIAL_EDITOR);
     setCurrentTime(0);
-    setZoom(1);
+    setZoom(nextZoom);
+    setVolumeDb(nextVolume);
+    setBass(nextBass);
+    setReverb(nextReverb);
+    setPitch(nextPitch);
+    setLooping(nextLooping);
     audioBufferRef.current = null;
     audioRef.current?.pause();
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
@@ -615,17 +660,15 @@ export default function Home() {
       audio.src = nextUrl;
       audio.load();
     }
-    setTrackName(file.name.replace(/\.[^.]+$/, '').toUpperCase());
+    setTrackName(nextName);
     setHasAudio(true);
     const context = setupAudioGraph();
     if (context?.state === 'suspended') await context.resume().catch(() => undefined);
-    let autoplayStarted = false;
     if (audio) {
+      audio.playbackRate = 2 ** (nextPitch / 12);
       try {
         await audio.play();
-        autoplayStarted = true;
         setPlaying(true);
-        setStatus('PLAYING');
       } catch {
         setPlaying(false);
       }
@@ -636,40 +679,113 @@ export default function Home() {
       const decoded = await decodeContext.decodeAudioData(await file.arrayBuffer());
       audioBufferRef.current = decoded;
       const nextDuration = decoded.duration;
-      const selectionStart = nextDuration * 0.16;
-      const selectionEnd = nextDuration * 0.72;
-      setDuration(nextDuration);
-      setWaveformPeaks(getWaveformPeaks(decoded));
-      setEditor({
+      const storedEditor = stored?.settings.editor;
+      const editStart = clamp(storedEditor?.editStart ?? 0, 0, Math.max(0, nextDuration - 0.1));
+      const editEnd = clamp(storedEditor?.editEnd ?? nextDuration, editStart + 0.1, nextDuration);
+      const selectionStart = clamp(
+        storedEditor?.selectionStart ?? nextDuration * 0.16,
+        editStart,
+        Math.max(editStart, editEnd - 0.1),
+      );
+      const selectionEnd = clamp(
+        storedEditor?.selectionEnd ?? nextDuration * 0.72,
+        selectionStart + 0.1,
+        editEnd,
+      );
+      const nextEditor = {
         selectionStart,
         selectionEnd,
-        editStart: 0,
-        editEnd: nextDuration,
-        splitMarkers: [],
-      });
-      setCurrentTime(0);
+        editStart,
+        editEnd,
+        splitMarkers: (storedEditor?.splitMarkers ?? []).filter(
+          (marker) => marker > editStart && marker < editEnd,
+        ),
+      };
+      setDuration(nextDuration);
+      setWaveformPeaks(getWaveformPeaks(decoded));
+      setEditor(nextEditor);
+      setCurrentTime(editStart);
       setUndoStack([]);
       setRedoStack([]);
-      setStatus(autoplayStarted ? 'PLAYING' : 'READY');
+      if (stored) {
+        setCurrentTrackId(stored.id);
+      } else {
+        const userId = userIdRef.current || getLocalUserId();
+        userIdRef.current = userId;
+        const now = Date.now();
+        const track: StoredTrack = {
+          id: crypto.randomUUID(),
+          ownerId: userId,
+          fileName: file.name,
+          name: nextName,
+          type: file.type || 'application/octet-stream',
+          size: file.size,
+          duration: nextDuration,
+          createdAt: now,
+          updatedAt: now,
+          settings: {
+            volumeDb: nextVolume,
+            bass: nextBass,
+            reverb: nextReverb,
+            pitch: nextPitch,
+            looping: nextLooping,
+            zoom: nextZoom,
+            editor: nextEditor,
+          },
+        };
+        setCurrentTrackId(track.id);
+        void saveStoredTrack(track, file).then(setHistoryTracks).catch(() => undefined);
+      }
     } catch {
-      setStatus('WAVEFORM UNAVAILABLE');
+      setHasAudio(false);
     } finally {
       await decodeContext?.close();
       setLoadingAudio(false);
     }
-  }, [setupAudioGraph]);
+  }, [bass, looping, pitch, reverb, setupAudioGraph, volumeDb]);
+
+  const openHistoryTrack = useCallback(async (track: StoredTrack) => {
+    setHistoryLoadingId(track.id);
+    try {
+      const blob = await getStoredAudio(track.id);
+      if (!blob) return;
+      const file = new File([blob], track.fileName, { type: track.type });
+      await handleAudioFile(file, { storedTrack: track });
+      setHistoryOpen(false);
+    } finally {
+      setHistoryLoadingId('');
+    }
+  }, [handleAudioFile]);
+
+  useEffect(() => {
+    if (!currentTrackId || !audioReady) return;
+    const settings: StoredTrackSettings = {
+      volumeDb,
+      bass,
+      reverb,
+      pitch,
+      looping,
+      zoom,
+      editor,
+    };
+    const timeout = window.setTimeout(() => {
+      void updateStoredTrackSettings(currentTrackId, settings).catch(() => undefined);
+      setHistoryTracks((tracks) => tracks.map((track) => (
+        track.id === currentTrackId ? { ...track, settings, updatedAt: Date.now() } : track
+      )));
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [audioReady, bass, currentTrackId, editor, looping, pitch, reverb, volumeDb, zoom]);
 
   const togglePlay = useCallback(async () => {
     const audio = audioRef.current;
     if (!audio || !audioReady) {
       if (!loadingAudio) fileInputRef.current?.click();
-      setStatus(loadingAudio ? 'OPENING' : 'OPEN AUDIO');
       return;
     }
     if (playing) {
       audio.pause();
       setPlaying(false);
-      setStatus('PAUSED');
       return;
     }
     const context = setupAudioGraph();
@@ -679,7 +795,6 @@ export default function Home() {
     }
     await audio.play();
     setPlaying(true);
-    setStatus('PLAYING');
   }, [audioReady, editor.editEnd, editor.editStart, loadingAudio, playing, setupAudioGraph]);
 
   const seekTo = useCallback(
@@ -697,17 +812,14 @@ export default function Home() {
     if (audio) audio.currentTime = editor.editStart;
     setCurrentTime(editor.editStart);
     setPlaying(false);
-    setStatus('STOPPED');
   }, [editor.editStart]);
 
   const splitAtPlayhead = useCallback(() => {
     if (!hasAudio) {
-      setStatus('OPEN AUDIO');
       return;
     }
     const point = clamp(currentTime, editor.editStart, editor.editEnd);
     if (point <= editor.editStart + 0.02 || point >= editor.editEnd - 0.02) {
-      setStatus('MOVE PLAYHEAD');
       return;
     }
     checkpoint();
@@ -717,12 +829,10 @@ export default function Home() {
         (a, b) => a - b,
       ),
     }));
-    setStatus(`SPLIT · ${formatTime(point, true)}`);
   }, [checkpoint, currentTime, editor.editEnd, editor.editStart, hasAudio]);
 
   const cropSelection = useCallback(() => {
     if (!hasAudio) {
-      setStatus('OPEN AUDIO');
       return;
     }
     checkpoint();
@@ -735,8 +845,7 @@ export default function Home() {
       ),
     }));
     seekTo(editor.selectionStart);
-    setStatus(`CROPPED · ${formatTime(selectionLength, true)}`);
-  }, [checkpoint, editor.selectionStart, hasAudio, seekTo, selectionLength]);
+  }, [checkpoint, editor.selectionStart, hasAudio, seekTo]);
 
   const undo = useCallback(() => {
     setUndoStack((stack) => {
@@ -744,7 +853,6 @@ export default function Home() {
       if (!previous) return stack;
       setRedoStack((redo) => [editor, ...redo].slice(0, 24));
       setEditor(previous);
-      setStatus('UNDO');
       return stack.slice(0, -1);
     });
   }, [editor]);
@@ -755,86 +863,112 @@ export default function Home() {
       if (!next) return stack;
       setUndoStack((undoItems) => [...undoItems, editor].slice(-24));
       setEditor(next);
-      setStatus('REDO');
       return stack.slice(1);
     });
   }, [editor]);
 
-  const exportAudio = useCallback(async () => {
+  const renderProcessedAudio = useCallback(async () => {
     const sourceBuffer = audioBufferRef.current;
-    if (!sourceBuffer) {
+    if (!sourceBuffer) throw new Error('Open audio first');
+    const rate = 2 ** (pitch / 12);
+    const sourceDuration = editor.editEnd - editor.editStart;
+    const outputFrames = Math.max(1, Math.ceil((sourceDuration / rate) * sourceBuffer.sampleRate));
+    const context = new OfflineAudioContext(
+      sourceBuffer.numberOfChannels,
+      outputFrames,
+      sourceBuffer.sampleRate,
+    );
+    const source = context.createBufferSource();
+    const bassFilter = context.createBiquadFilter();
+    const convolver = context.createConvolver();
+    const dryGain = context.createGain();
+    const wetGain = context.createGain();
+    const master = context.createGain();
+    const reverbMix = getReverbMix(reverb);
+    source.buffer = sourceBuffer;
+    source.playbackRate.value = rate;
+    bassFilter.type = 'lowshelf';
+    bassFilter.frequency.value = 180;
+    bassFilter.gain.value = bass;
+    convolver.buffer = createImpulse(context, 1.8, 2.6);
+    dryGain.gain.value = reverbMix.dry;
+    wetGain.gain.value = reverbMix.wet;
+    master.gain.value = decibelsToGain(volumeDb);
+    source.connect(bassFilter);
+    bassFilter.connect(dryGain);
+    bassFilter.connect(convolver);
+    convolver.connect(wetGain);
+    dryGain.connect(master);
+    wetGain.connect(master);
+    master.connect(context.destination);
+    source.start(0, editor.editStart, sourceDuration);
+    const rendered = await context.startRendering();
+    return {
+      blob: new Blob([encodeWaveFile(rendered)], { type: 'audio/wav' }),
+      duration: rendered.duration,
+    };
+  }, [bass, editor.editEnd, editor.editStart, pitch, reverb, volumeDb]);
+
+  const exportAudio = useCallback(async () => {
+    if (!audioBufferRef.current) {
       fileInputRef.current?.click();
-      setStatus('OPEN AUDIO');
       return;
     }
     setExporting(true);
-    setStatus('EXPORTING');
     try {
-      const rate = 2 ** (pitch / 12);
-      const sourceDuration = editor.editEnd - editor.editStart;
-      const outputFrames = Math.max(1, Math.ceil((sourceDuration / rate) * sourceBuffer.sampleRate));
-      const context = new OfflineAudioContext(
-        sourceBuffer.numberOfChannels,
-        outputFrames,
-        sourceBuffer.sampleRate,
-      );
-      const source = context.createBufferSource();
-      const bassFilter = context.createBiquadFilter();
-      const convolver = context.createConvolver();
-      const dryGain = context.createGain();
-      const wetGain = context.createGain();
-      const master = context.createGain();
-      const reverbMix = getReverbMix(reverb);
-      source.buffer = sourceBuffer;
-      source.playbackRate.value = rate;
-      bassFilter.type = 'lowshelf';
-      bassFilter.frequency.value = 180;
-      bassFilter.gain.value = bass;
-      convolver.buffer = createImpulse(context, 1.8, 2.6);
-      dryGain.gain.value = reverbMix.dry;
-      wetGain.gain.value = reverbMix.wet;
-      master.gain.value = decibelsToGain(volumeDb);
-      source.connect(bassFilter);
-      bassFilter.connect(dryGain);
-      bassFilter.connect(convolver);
-      convolver.connect(wetGain);
-      dryGain.connect(master);
-      wetGain.connect(master);
-      master.connect(context.destination);
-      source.start(0, editor.editStart, sourceDuration);
-      const rendered = await context.startRendering();
-      const output = encodeWaveFile(rendered);
-      const url = URL.createObjectURL(new Blob([output], { type: 'audio/wav' }));
+      const { blob } = await renderProcessedAudio();
+      const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = `${trackName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'slax-master'}.wav`;
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setStatus('EXPORTED');
     } catch {
-      setStatus('EXPORT FAILED');
+      setShareError('Export failed');
     } finally {
       setExporting(false);
     }
-  }, [bass, editor.editEnd, editor.editStart, pitch, reverb, trackName, volumeDb]);
+  }, [renderProcessedAudio, trackName]);
 
   const shareSession = useCallback(async () => {
-    const shareData = {
-      title: 'SLAX STUDIO',
-      text: `${trackName} · edited locally in SLAX STUDIO`,
-      url: window.location.href,
-    };
-    try {
-      if (navigator.share) {
-        await navigator.share(shareData);
-      } else {
-        await navigator.clipboard.writeText(window.location.href);
-      }
-      setStatus('LINK READY');
-    } catch {
-      setStatus('CANCELLED');
+    if (!audioBufferRef.current) {
+      fileInputRef.current?.click();
+      return;
     }
-  }, [trackName]);
+    setSharing(true);
+    setShareLink('');
+    setShareError('');
+    try {
+      const rendered = await renderProcessedAudio();
+      if (rendered.blob.size > 95 * 1024 * 1024) {
+        throw new Error('This edit is over the 95 MiB share limit');
+      }
+      const id = crypto.randomUUID();
+      const response = await fetch(`/api/shares/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'audio/wav',
+          'X-Slax-Name': encodeURIComponent(trackName),
+          'X-Slax-Duration': String(rendered.duration),
+          'X-Slax-Owner': userIdRef.current || getLocalUserId(),
+        },
+        body: rendered.blob,
+      });
+      const body = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !body.url) throw new Error(body.error || 'Upload failed');
+      setShareLink(body.url);
+      await navigator.clipboard.writeText(body.url).catch(() => undefined);
+    } catch (reason) {
+      setShareError(reason instanceof Error ? reason.message : 'Upload failed');
+    } finally {
+      setSharing(false);
+    }
+  }, [renderProcessedAudio, trackName]);
+
+  const copyShareLink = useCallback(() => {
+    if (!shareLink) return;
+    void navigator.clipboard.writeText(shareLink);
+  }, [shareLink]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -872,7 +1006,6 @@ export default function Home() {
         loop={looping}
         onEnded={() => {
           setPlaying(false);
-          setStatus('READY');
         }}
       />
       <input
@@ -905,9 +1038,13 @@ export default function Home() {
         </div>
 
         <div className="top-actions">
-          <button className="button button-ghost" onClick={() => void shareSession()}>
-            <Share2 size={15} />
-            Share
+          <button
+            className="button button-ghost"
+            onClick={() => void shareSession()}
+            disabled={!audioReady || sharing}
+          >
+            {sharing ? <LoaderCircle className="spin" size={15} /> : <Share2 size={15} />}
+            {sharing ? 'Uploading…' : 'Share'}
           </button>
           <button className="button button-metal" onClick={() => void exportAudio()} disabled={exporting || !audioReady}>
             {exporting ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
@@ -915,6 +1052,15 @@ export default function Home() {
           </button>
         </div>
       </header>
+
+      {(shareLink || shareError) && (
+        <div className={`share-notice ${shareError ? 'share-notice-error' : ''}`}>
+          <span>{shareError || 'Link copied · expires in 7 days'}</span>
+          {shareLink && (
+            <button onClick={copyShareLink} aria-label="Copy share link"><Link2 size={14} /> Copy</button>
+          )}
+        </div>
+      )}
 
       <section className="workspace">
         <aside className="control-rack panel-surface">
@@ -1026,6 +1172,35 @@ export default function Home() {
               </div>
             </>
           ) : null}
+
+          <div className="history-section">
+            <button
+              className={`history-trigger ${historyOpen ? 'is-open' : ''}`}
+              onClick={() => setHistoryOpen((open) => !open)}
+              aria-expanded={historyOpen}
+            >
+              <span><HistoryIcon size={15} /> History</span>
+              <strong>{historyTracks.length} / {HISTORY_LIMIT}</strong>
+            </button>
+            {historyOpen && (
+              <div className="history-list">
+                {historyTracks.length ? historyTracks.map((track) => (
+                  <button
+                    className={track.id === currentTrackId ? 'is-current' : ''}
+                    key={track.id}
+                    onClick={() => void openHistoryTrack(track)}
+                    disabled={Boolean(historyLoadingId)}
+                  >
+                    <span>
+                      {historyLoadingId === track.id ? <LoaderCircle className="spin" size={13} /> : <FileAudio size={13} />}
+                    </span>
+                    <strong>{track.name}</strong>
+                    <small>{formatTime(track.duration)}</small>
+                  </button>
+                )) : <p>No saved audio</p>}
+              </div>
+            )}
+          </div>
         </aside>
 
         <section className={`studio-stage ${audioReady ? '' : 'studio-stage-empty'}`}>
@@ -1081,7 +1256,6 @@ export default function Home() {
             <div className="spectrum-panel panel-surface">
               <div className="mini-heading">
                 <span><AudioWaveform size={15} /> FREQUENCY</span>
-                <small>{playing ? 'LIVE' : 'IDLE'}</small>
               </div>
               <Spectrum analyserRef={analyserRef} active={playing} reverb={reverb} />
               <div className="frequency-scale" aria-hidden="true">
@@ -1157,10 +1331,10 @@ export default function Home() {
       </section>
 
       <footer className="transport-bar">
-        <div className="transport-status">
-          <span className="status-orb" />
-          <div><strong>{status}</strong></div>
-        </div>
+        <a className="github-bubble" href="https://github.com/cesare-nq" target="_blank" rel="noreferrer">
+          <Github size={15} />
+          <span>cesare.nq</span>
+        </a>
         <div className="transport-controls">
           <button className="icon-button" onClick={() => seekTo(editor.editStart)} disabled={!audioReady} aria-label="Go to edit start">
             <SkipBack size={17} />
@@ -1184,7 +1358,7 @@ export default function Home() {
             <Repeat2 size={16} />
           </button>
         </div>
-        <div className="history-controls">
+        <div className="undo-controls">
           <button className="button button-ghost button-compact" onClick={undo} disabled={!undoStack.length}>
             <Undo2 size={14} /> Undo
           </button>
@@ -1195,4 +1369,13 @@ export default function Home() {
       </footer>
     </main>
   );
+}
+
+export default function Home() {
+  const shareId = useSyncExternalStore(
+    () => () => undefined,
+    () => new URLSearchParams(window.location.search).get('share'),
+    () => null,
+  );
+  return shareId ? <SharedTrack id={shareId} /> : <Studio />;
 }

@@ -1,6 +1,6 @@
 # SLAX STUDIO
 
-SLAX STUDIO is a private, browser-local audio workspace with waveform editing, live EQ and ambience controls, pitch shifting, spectrum analysis, edit history, and WAV export.
+SLAX STUDIO is a browser-local audio workspace with waveform editing, live EQ and ambience controls, pitch shifting, frequency analysis, persistent local history, WAV export, and optional expiring share links.
 
 ## Run locally
 
@@ -10,6 +10,12 @@ npm run dev
 ```
 
 Open the local address printed by the development server.
+
+To run the static application and Worker API together with local R2 storage:
+
+```bash
+npm run preview
+```
 
 ## Verify
 
@@ -21,16 +27,27 @@ npm run typecheck
 
 The production build is exported to `out`.
 
-## Cloudflare Pages
+## Cloudflare Workers
 
-Connect the GitHub repository in Cloudflare Pages and use:
+Enable R2 once in the Cloudflare dashboard, then create the private audio bucket:
 
-- Framework preset: Next.js (Static HTML Export)
+```bash
+npx wrangler r2 bucket create slax-studio-audio
+```
+
+Deploy from the terminal with:
+
+```bash
+npm run deploy
+```
+
+For a connected GitHub build, use:
+
 - Build command: `npm run build`
-- Build output directory: `out`
+- Deploy command: `npx wrangler deploy`
 - Node.js version: `22.13.0`
 
-Each push to the production branch creates a new deployment.
+The Worker serves the static export from `out`, handles expiring audio shares, stores shared files in the private R2 bucket, limits uploads to five per minute, and clears expired objects every day.
 
 ## Included
 
@@ -39,7 +56,9 @@ Each push to the production branch creates a new deployment.
 - Draggable selection handles, split markers, crop, undo, and redo
 - Master volume, low-shelf EQ, reverb, and pitch controls
 - Live frequency spectrum visualization
-- Looping, keyboard shortcuts, local sharing, and rendered WAV export
+- Looping, keyboard shortcuts, and rendered WAV export
+- IndexedDB history for up to 50 audio files with per-track settings
+- Seven-day share links with streamed audio playback and exact expiration details
 - Responsive silver-on-charcoal desktop studio interface
 
-The stem-separation controls are present as disabled integration points for a future processing module. Audio stays in the browser unless a future integration explicitly changes that behavior.
+Audio stays in the browser unless Share is pressed. Sharing renders the active edit to WAV and uploads it to the configured private R2 bucket. Stem-separation controls remain disabled integration points for a future processing module.
