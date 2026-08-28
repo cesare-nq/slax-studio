@@ -2,6 +2,8 @@ type Environment = {
   ASSETS: Fetcher;
   AUDIO_BUCKET: R2Bucket;
   UPLOAD_LIMITER: RateLimit;
+  SHARE_READ_LIMITER: RateLimit;
+  AUDIO_READ_LIMITER: RateLimit;
 };
 
 type ShareMetadata = {
@@ -26,6 +28,21 @@ function json(body: unknown, status = 200) {
       'X-Content-Type-Options': 'nosniff',
     },
   });
+}
+
+function requestKey(request: Request) {
+  return request.headers.get('CF-Connecting-IP') ?? 'local';
+}
+
+function rateLimited(message: string, asJson = true) {
+  const headers = {
+    'Cache-Control': 'no-store',
+    'Retry-After': '60',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  return asJson
+    ? Response.json({ error: message }, { status: 429, headers })
+    : new Response(message, { status: 429, headers });
 }
 
 function getShareId(pathname: string) {
@@ -85,7 +102,7 @@ async function createShare(request: Request, env: Environment, id: string) {
   if (!Number.isFinite(duration) || duration <= 0) return json({ error: 'Invalid duration' }, 400);
   const rateLimitKey = request.headers.get('CF-Connecting-IP') ?? ownerId;
   const rateLimit = await env.UPLOAD_LIMITER.limit({ key: rateLimitKey });
-  if (!rateLimit.success) return json({ error: 'Upload limit reached. Try again in a minute.' }, 429);
+  if (!rateLimit.success) return rateLimited('Share limit reached. Try again in a minute.');
 
   const createdAt = new Date();
   const expiresAt = new Date(createdAt.getTime() + SHARE_LIFETIME);
@@ -115,7 +132,9 @@ async function createShare(request: Request, env: Environment, id: string) {
   return json({ id, url: url.toString(), expiresAt: expiresAt.toISOString() }, 201);
 }
 
-async function getShare(env: Environment, id: string) {
+async function getShare(request: Request, env: Environment, id: string) {
+  const rateLimit = await env.SHARE_READ_LIMITER.limit({ key: requestKey(request) });
+  if (!rateLimit.success) return rateLimited('Share request limit reached. Try again in a minute.');
   const object = await env.AUDIO_BUCKET.head(`${SHARE_PREFIX}${id}`);
   if (!object) return json({ error: 'Share not found' }, 404);
   const metadata = readMetadata(object);
@@ -128,6 +147,8 @@ async function getShare(env: Environment, id: string) {
 }
 
 async function streamShare(request: Request, env: Environment, id: string) {
+  const rateLimit = await env.AUDIO_READ_LIMITER.limit({ key: requestKey(request) });
+  if (!rateLimit.success) return rateLimited('Audio request limit reached. Try again in a minute.', false);
   const key = `${SHARE_PREFIX}${id}`;
   const head = await env.AUDIO_BUCKET.head(key);
   if (!head) return new Response('Not found', { status: 404 });
@@ -197,7 +218,7 @@ export default {
       return streamShare(request, env, id);
     }
     if (id && request.method === 'PUT') return createShare(request, env, id);
-    if (id && request.method === 'GET') return getShare(env, id);
+    if (id && request.method === 'GET') return getShare(request, env, id);
     if (url.pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
     return env.ASSETS.fetch(request);
   },

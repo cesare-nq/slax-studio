@@ -55,7 +55,7 @@ For a connected GitHub build, use:
 - Deploy command: `npx wrangler deploy`
 - Node.js version: `22.13.0`
 
-The Worker serves the static export from `out`, handles expiring audio shares, stores shared files in the private R2 bucket, limits uploads to five per minute, and clears expired objects every day.
+The Worker serves the static export from `out`, handles expiring audio shares, stores shared files in the private R2 bucket, limits each network to three share uploads, 60 metadata reads, and 20 audio requests per minute, and clears expired objects every day.
 
 ## Included
 
