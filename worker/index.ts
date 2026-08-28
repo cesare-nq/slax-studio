@@ -17,7 +17,7 @@ const SHARE_PREFIX = 'shares/';
 const CANONICAL_HOST = 'slax.studio';
 const LEGACY_HOST = 'slax-studio.cesare-nq.workers.dev';
 const SHARE_LIFETIME = 7 * 24 * 60 * 60 * 1000;
-const MAX_AUDIO_BYTES = 95 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 30 * 1024 * 1024;
 const SHARE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function json(body: unknown, status = 200) {
@@ -90,7 +90,7 @@ async function createShare(request: Request, env: Environment, id: string) {
     return json({ error: 'Only WAV audio is accepted' }, 415);
   }
   const contentLength = Number(request.headers.get('Content-Length') ?? 0);
-  if (contentLength > MAX_AUDIO_BYTES) return json({ error: 'Audio exceeds the 95 MiB share limit' }, 413);
+  if (contentLength > MAX_AUDIO_BYTES) return json({ error: 'Audio exceeds the 30 MB share limit' }, 413);
   if (!contentLength) return json({ error: 'Audio length is required' }, 411);
   if (!request.body) return json({ error: 'Audio body is required' }, 400);
 

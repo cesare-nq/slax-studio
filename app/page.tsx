@@ -954,8 +954,8 @@ function Studio() {
     setShareError('');
     try {
       const rendered = await renderProcessedAudio();
-      if (rendered.blob.size > 95 * 1024 * 1024) {
-        throw new Error('This edit is over the 95 MiB share limit');
+      if (rendered.blob.size > 30 * 1024 * 1024) {
+        throw new Error('This edit is over the 30 MB share limit');
       }
       const id = crypto.randomUUID();
       const response = await fetch(`/api/shares/${id}`, {
