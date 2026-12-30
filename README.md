@@ -6,10 +6,6 @@
 
 SLAX STUDIO lets you slow tracks down, add reverb, boost bass and volume, shift pitch, edit waveforms, and export WAV files directly in your browser. Audio stays local unless you choose to create an expiring share link.
 
-## Demo
-
-https://github.com/user-attachments/assets/8c114dc6-9172-4df8-98f5-c3e617fdf3b1
-
 ## Run locally
 
 ```bash
